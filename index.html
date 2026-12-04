@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Anruf bei mir</title>
+<style>
+:root{color-scheme:light}
+body{margin:0;min-height:100vh}
+[hidden]{display:none!important}
+/* Layout: eine schmale Spalte wie ein Telefon; Anruf als Vollbild darüber */
+:root{--bg:#eef3f1;--card:#fff;--fg:#17302b;--mute:#5a6f69;--line:#d3e0db;--go:#1f7a55;--stop:#b8433a;--on:#fff;--f:'Figtree',system-ui,sans-serif;--d:'Fraunces',Georgia,serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1b19;--card:#182825;--fg:#e8f1ee;--mute:#9db3ac;--line:#2c433e;--go:#2f9a6d;--stop:#cf5b51;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1b19;--card:#182825;--fg:#e8f1ee;--mute:#9db3ac;--line:#2c433e;--go:#2f9a6d;--stop:#cf5b51;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 var(--f)}
+main{max-width:30rem;margin:auto;padding-block:24px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font:600 2rem/1.15 var(--d);margin:0 0 8px}
+p{margin:0 0 16px;color:var(--mute)}
+.s{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+textarea{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:transparent;border:0;resize:vertical;min-height:3.2em}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,.rec{font:600 .95rem var(--f);border:1px solid var(--line);background:transparent;color:inherit;border-radius:99px;padding:8px 14px;cursor:pointer}
+.rec input{position:absolute;opacity:0;width:1px;height:1px}
+.rec:focus-within,button:focus-visible,textarea:focus-visible{outline:3px solid var(--go)}
+.state{font-size:.85rem;color:var(--mute)}
+.go{background:var(--go);border-color:var(--go);color:var(--on)}
+.stop{background:var(--stop);border-color:var(--stop);color:var(--on)}
+.big{width:100%;padding:16px;font-size:1.1rem;margin-top:12px}
+#call{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;overflow:auto;padding:calc(env(safe-area-inset-top,0px) + 48px) 24px calc(env(safe-area-inset-bottom,0px) + 32px);z-index:20}
+#face{width:112px;height:112px;border-radius:50%;background:var(--go);color:var(--on);display:grid;place-items:center;font:600 2.4rem var(--d);margin:0 auto 16px}
+.ring #face{animation:r 1.2s infinite}
+@keyframes r{50%{transform:scale(1.08)}}
+@media (prefers-reduced-motion:reduce){.ring #face{animation:none}}
+#line{font:400 1.45rem/1.4 var(--d);max-width:24rem;margin:24px auto}
+video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600&family=Fraunces:wght@400;600&display=swap">
+</head>
+<body>
+<main>
+<h1>Anruf bei mir</h1>
+<p>Sprich so, wie du mit einem Menschen redest, den du magst. Danach ruft dieser nette Mensch dich an.</p>
+<p>Tippe bei jedem Satz auf „Aufnehmen“, sprich ihn und tippe auf „Stopp“. Du kannst auch eine fertige Datei wählen. Deine Aufnahmen bleiben in diesem Browser. Ohne Aufnahme liest eine Computerstimme vor. Die Sätze kannst du ändern.</p>
+<div id="list"></div>
+<button id="add">Satz hinzufügen</button>
+<button class="go big" id="now">Jetzt anrufen lassen</button>
+<button class="big" id="later">In 20 Sekunden anrufen lassen</button>
+<p id="msg" role="status" style="margin-top:12px"></p>
+</main>
+<div id="call" hidden>
+ <div><div id="face">Du</div><h1>Du selbst</h1><p id="status"></p><div id="line"></div></div>
+ <div class="row" style="justify-content:center">
+  <button class="go" id="yes">Annehmen</button>
+  <button class="go" id="next">Ich hab geantwortet</button>
+  <button class="stop" id="no">Auflegen</button>
+ </div>
+</div>
+<video id="player" playsinline preload="auto"></video>
+<script>
+const $=i=>document.getElementById(i);
+let lines=["Hallo, schön, dass du rangehst. Wie geht es dir heute wirklich?",
+"Ich wollte dir sagen: Du gibst dir so viel Mühe. Das sehe ich.",
+"Du musst heute nicht alles schaffen. Was du schaffst, ist gut.",
+"Danke, dass du immer so freundlich zu anderen bist. Heute bist du dran.",
+"Mach dir nachher etwas Schönes, ja? Bis bald, ich hab dich gern."];
+try{const s=JSON.parse(localStorage.getItem('lines'));if(Array.isArray(s)&&s.length)lines=s}catch(e){}
+let items=lines.map((t,i)=>({t,id:i,blob:null}));
+const save=()=>{try{localStorage.setItem('lines',JSON.stringify(items.map(x=>x.t)))}catch(e){}};
+let db=null;
+const open=new Promise(res=>{try{const r=indexedDB.open('anruf',1);r.onupgradeneeded=()=>r.result.createObjectStore('a');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});
+function put(k,v){if(!db)return;try{const s=db.transaction('a','readwrite').objectStore('a');v?s.put(v,k):s.delete(k)}catch(e){}}
+function render(){
+ $('list').textContent='';
+ items.forEach((it,i)=>{
+  const d=document.createElement('div');d.className='s';
+  d.innerHTML='<textarea></textarea><div class="row"><button class="mic"></button><label class="rec"><span></span><input type="file" accept="audio/*,video/*"></label><button class="del">Löschen</button><span class="state"></span></div>';
+  const ta=d.querySelector('textarea');ta.id='t'+it.id;ta.value=it.t;ta.setAttribute('aria-label','Satz '+(i+1));
+  ta.oninput=()=>{it.t=ta.value;save()};
+  d.querySelector('.rec span').textContent='Datei wählen';
+  d.querySelector('.state').textContent=it.blob?'✓ deine Stimme':'Computerstimme';
+  const m=d.querySelector('.mic');m.textContent=rec&&rec.it===it?'■ Stopp':it.blob?'Neu aufnehmen':'● Aufnehmen';
+  if(rec&&rec.it===it){m.classList.add('stop');d.querySelector('.state').textContent='Aufnahme läuft …'}
+  m.onclick=()=>record(it);
+  const f=d.querySelector('input');f.id='f'+it.id;
+  f.onchange=()=>{if(f.files[0]){it.blob=f.files[0];put(it.id,it.blob);render()}};
+  d.querySelector('.del').onclick=()=>{items.splice(i,1);reindex();render()};
+  $('list').append(d);
+ });
+}
+let rec=null,asking=false;
+function stopRec(){if(rec&&rec.mr.state!=='inactive')rec.mr.stop()}
+async function record(it){
+ if(asking)return;
+ if(rec){const same=rec.it===it;stopRec();if(same)return}
+ $('msg').textContent='';
+ if(!navigator.mediaDevices||!window.MediaRecorder){alert('Dieser Browser kann nicht direkt aufnehmen. Nutze „Datei wählen“.');return}
+ let stream;asking=true;
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
+ catch(e){alert('Kein Zugriff auf das Mikrofon. Erlaube ihn in den Browser-Einstellungen oder nutze „Datei wählen“.');return}
+ finally{asking=false}
+ const end=()=>stream.getTracks().forEach(t=>t.stop());
+ let mr;try{mr=new MediaRecorder(stream)}catch(e){end();alert('Aufnahme nicht möglich. Nutze „Datei wählen“.');return}
+ const parts=[],me={it,mr};
+ mr.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
+ mr.onstop=()=>{end();if(rec===me)rec=null;if(parts.length&&items.includes(it)){it.blob=new Blob(parts,{type:mr.mimeType});put(it.id,it.blob)}render()};
+ rec=me;mr.start();render();
+}
+function reindex(){if(db)try{db.transaction('a','readwrite').objectStore('a').clear()}catch(e){}items.forEach((x,i)=>{x.id=i;put(i,x.blob)});save()}
+$('add').onclick=()=>{items.push({t:'',id:items.length,blob:null});save();render()};
+render();
+open.then(d=>{db=d;if(!d)return;items.forEach(it=>{const r=d.transaction('a').objectStore('a').get(it.id);r.onsuccess=()=>{if(r.result&&!it.blob){it.blob=r.result;render()}}})});
+
+const player=$('player');let ac,ringT,pauseT,waitT,pos=0,run=0,queue=[],url;
+function audio(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}}
+function tone(){if(!ac)return;[0,.5].forEach(o=>{const s=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+o;s.frequency.value=425;g.gain.setValueAtTime(.15,t);g.gain.setValueAtTime(0,t+.35);s.connect(g).connect(ac.destination);s.start(t);s.stop(t+.4)})}
+function show(state){$('call').hidden=false;$('call').className=state==='ring'?'ring':'';$('yes').hidden=state!=='ring';$('next').hidden=state!=='pause'}
+function ring(){show('ring');$('status').textContent='ruft an …';$('line').textContent='';tone();ringT=setInterval(tone,2000);$('yes').focus()}
+function start(delay){
+ stopRec();
+ queue=items.filter(x=>x.t.trim()||x.blob);
+ if(!queue.length){$('msg').textContent='Füge zuerst einen Satz hinzu.';return}
+ audio();clearTimeout(waitT);
+ if(delay){$('msg').textContent='Leg das Handy weg. Es klingelt gleich. Lass diese Seite offen und den Bildschirm an.';waitT=setTimeout(ring,delay)}else ring();
+}
+$('now').onclick=()=>start(0);
+$('later').onclick=()=>start(20000);
+$('yes').onclick=()=>{clearInterval(ringT);pos=0;speak()};
+function speak(){
+ clearTimeout(pauseT);
+ const my=++run,it=queue[pos];
+ if(!it){show('end');$('status').textContent='Gespräch beendet';$('line').textContent='Das warst du. So nett kannst du sein, auch zu dir.';return}
+ show('talk');$('status').textContent='spricht …';$('line').textContent=it.t;
+ let done=false;
+ const finish=()=>{if(done||my!==run)return;done=true;show('pause');$('status').textContent='hört dir zu. Antworte ruhig laut.';pauseT=setTimeout(advance,9000)};
+ const robot=()=>{
+  if(!window.speechSynthesis||!it.t.trim()){pauseT=setTimeout(finish,4000);return}
+  const u=new SpeechSynthesisUtterance(it.t);u.lang='de-DE';u.rate=.92;u.onend=u.onerror=finish;
+  speechSynthesis.cancel();speechSynthesis.speak(u);
+  pauseT=setTimeout(finish,3000+it.t.length*110);
+ };
+ if(it.blob){
+  if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(it.blob);
+  player.onended=()=>{clearTimeout(pauseT);finish()};
+  player.src=url;player.play().catch(()=>{if(my===run)robot()});
+ }else robot();
+}
+function advance(){pos++;speak()}
+$('next').onclick=advance;
+$('no').onclick=()=>{run++;clearInterval(ringT);clearTimeout(pauseT);player.pause();window.speechSynthesis&&speechSynthesis.cancel();$('call').hidden=true;$('msg').textContent=''};
+</script>
+</body>
+</html>
